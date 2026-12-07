@@ -35,6 +35,9 @@
             "class": "Capell\\DiscoveryFoundation\\Health\\DiscoveryFoundationHealthCheck"
         }
     ],
+    "uninstall": {
+        "dataBehaviour": "keeps"
+    },
     "database": {
         "migrationGroup": "foundation",
         "migrations": false,

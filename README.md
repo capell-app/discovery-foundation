@@ -10,7 +10,7 @@ It has no screens or settings of its own. Small helpers for search text come wit
 
 - **Price and availability:** Check current availability and price on the [Capell Marketplace listing](https://capell.app/marketplace/extensions/discovery-foundation).
 - **Licence:** Check the licence terms on the [Capell Marketplace listing](https://capell.app/marketplace/extensions/discovery-foundation).
-- **Requires:** `PHP ^8.4`, `capell-app/core ^1.0.76`, `lorisleiva/laravel-actions ^2.8`, `spatie/laravel-data ^4.5`, `spatie/laravel-package-tools ^1.14.1`.
+- **Requires:** `PHP ^8.4`, `capell-app/core ^1.0.87`, `lorisleiva/laravel-actions ^2.8`, `spatie/laravel-data ^4.5`, `spatie/laravel-package-tools ^1.14.1`.
 - **Install:** `composer require capell-app/discovery-foundation`.
 
 ## Quick Start
@@ -28,7 +28,7 @@ This extension works without configuration. There is nothing to set after instal
 
 ## Limits And Pitfalls
 
-- Install the required Capell packages at the versions in `composer.json`: `capell-app/core ^1.0.76`.
+- Install the required Capell packages at the versions in `composer.json`: `capell-app/core ^1.0.87`.
 - Custom write integrations must preserve invalidation for `discovery-foundation` cache tags.
 
 ## Screens And Workflow
