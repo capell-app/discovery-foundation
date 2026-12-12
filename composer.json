@@ -2,7 +2,7 @@
     "name": "capell-app/discovery-foundation",
     "description": "Shared list of public web addresses per site and language, used by Capell search and discovery packages.",
     "type": "library",
-    "license": "proprietary",
+    "license": "MIT",
     "require": {
         "php": "^8.4",
         "capell-app/core": "^1.0.87",
