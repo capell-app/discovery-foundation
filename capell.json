@@ -17,7 +17,7 @@
     "surfaces": ["shared"],
     "dependencies": {
         "requires": ["capell-app/core"],
-        "supports": [],
+        "supports": ["capell-app/layout-builder"],
         "conflicts": []
     },
     "providers": {

@@ -6,6 +6,7 @@ namespace Capell\DiscoveryFoundation\Actions;
 
 use Capell\Core\Actions\Content\ExtractTextContentAction;
 use Capell\Core\Actions\PublicRead\PageUrlsArePubliclyReadableAction;
+use Capell\Core\Actions\PublicRead\ResolvePublicPageTextAction;
 use Capell\Core\Data\Database\SqlFragment;
 use Capell\Core\Enums\BlueprintGroupEnum;
 use Capell\Core\Facades\CapellDatabase;
@@ -14,11 +15,14 @@ use Capell\Core\Models\Page;
 use Capell\Core\Models\PageUrl;
 use Capell\Core\Models\Site;
 use Capell\Core\Models\SiteDomain;
+use Capell\Core\Support\PublicRead\PublicPageTextRegistry;
 use Capell\Core\Support\TableName;
+use Capell\DiscoveryFoundation\Bridges\LayoutBuilder\ShownBlocks;
 use Capell\DiscoveryFoundation\Data\DiscoverablePageData;
 use Carbon\CarbonInterface;
 use Illuminate\Contracts\Database\Eloquent\Builder as BuilderContract;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Lorisleiva\Actions\Concerns\AsFake;
 use Lorisleiva\Actions\Concerns\AsObject;
@@ -71,6 +75,8 @@ final class DiscoverPublicPagesAction
                 'pageUrls.language',
                 'pageUrls.siteDomain',
                 'translations',
+                // Says whether the page's text is hidden from visitors.
+                'layout',
             ])
             // whereHas, not withWhereHas: its constraint would also narrow the eager load above to one language.
             ->whereHas(
@@ -87,15 +93,12 @@ final class DiscoverPublicPagesAction
                         fn (Builder $query): Builder => $query->whereNull('group')
                             ->orWhereIn('group', config('capell.core.sitemap.type_groups', [BlueprintGroupEnum::Default->value])),
                     )
+                    ->where(fn (Builder $query): Builder => $this->notHidden($query))
                     ->enabled()
-                    ->visible()
                     ->accessible(),
             )
             ->where($query->qualifyColumn('site_id'), $site->id)
-            ->where(
-                fn (Builder $query): Builder => $query->whereNull(TableName::resolve('pages') . '.meta')
-                    ->orWhereJsonDoesntContain(TableName::resolve('pages') . '.meta->hidden', true),
-            )
+            ->where(fn (Builder $query): Builder => $this->notHidden($query))
             ->where(
                 fn (Builder $query): Builder => $query->whereNull(TableName::resolve('pages') . '.meta->robots')
                     ->orWhereJsonDoesntContain(TableName::resolve('pages') . '.meta->robots', 'noindex'),
@@ -140,8 +143,14 @@ final class DiscoverPublicPagesAction
             }
         }
 
+        $listed = array_values($pages->all());
+        $hidden = array_combine(
+            array_map(spl_object_id(...), $listed),
+            resolve(PublicPageTextRegistry::class)->areHidden($listed),
+        );
+
         return $pages
-            ->map(function (Page $page) use ($site, $readable, $publishingDomain): ?DiscoverablePageData {
+            ->map(function (Page $page) use ($site, $readable, $publishingDomain, $hidden): ?DiscoverablePageData {
                 $pageUrl = $page->pageUrls->first(
                     static fn (PageUrl $candidate): bool => isset($readable[spl_object_id($candidate)]),
                 );
@@ -173,7 +182,7 @@ final class DiscoverPublicPagesAction
                     priority: is_numeric($page->meta['priority'] ?? null) ? (float) $page->meta['priority'] : null,
                     changeFrequency: is_string($page->meta['changefreq'] ?? null) ? $page->meta['changefreq'] : null,
                     page: $page,
-                    bodyText: $this->bodyText($page),
+                    bodyText: $this->bodyText($page, $hidden[spl_object_id($page)]),
                 );
             })
             ->filter(fn (?DiscoverablePageData $page): bool => $page instanceof DiscoverablePageData)
@@ -182,11 +191,27 @@ final class DiscoverPublicPagesAction
     }
 
     /**
+     * Keeps the rows whose "hidden" setting is off or was never set. PostgreSQL and MySQL answer "unknown" about a
+     * setting that is not there, which would leave the row out: the home page went missing from the sitemap.
+     *
+     * @template TModel of Model
+     *
+     * @param  Builder<TModel>  $query
+     * @return Builder<TModel>
+     */
+    private function notHidden(Builder $query): Builder
+    {
+        $hidden = $query->qualifyColumn('meta') . '->hidden';
+
+        return $query->whereNull($hidden)->orWhereJsonDoesntContain($hidden, true);
+    }
+
+    /**
      * Visible text of a page that is already public, bounded so a large site's registry stays small.
      */
-    private function bodyText(Page $page): ?string
+    private function bodyText(Page $page, bool $hidden): ?string
     {
-        $content = $page->translation->content ?? null;
+        $content = ShownBlocks::of(ResolvePublicPageTextAction::run($page, $page->translation, $hidden)->content);
 
         if (! is_string($content) && ! is_array($content)) {
             return null;

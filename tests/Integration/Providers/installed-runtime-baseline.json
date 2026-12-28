@@ -5,7 +5,7 @@
         "default": {
             "source": {
                 "ref": "HEAD",
-                "commit": "adac26b4ce1e9e1de545f68a1ff272ff73111696",
+                "commit": "2ba8a72f8eab5311f1e6a0c8f77a1d3747e70ad8",
                 "providers": {
                     "Providers/DiscoveryFoundationServiceProvider.php": "62211d89d2b984a59902baa843723f543c82f8684c72eadaedb2859bc251cdaa"
                 },
