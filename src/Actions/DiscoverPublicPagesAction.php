@@ -29,7 +29,7 @@ use Lorisleiva\Actions\Concerns\AsObject;
 use RuntimeException;
 
 /**
- * @method static Collection<int, DiscoverablePageData> run(Site $site, Language $language, array<int, int>|null $pageIds = null, ?SiteDomain $publishingDomain = null)
+ * @method static Collection<int, DiscoverablePageData> run(Site $site, Language $language, array<int, int>|null $pageIds = null, ?SiteDomain $publishingDomain = null, bool $withText = true)
  */
 final class DiscoverPublicPagesAction
 {
@@ -38,12 +38,16 @@ final class DiscoverPublicPagesAction
 
     private const int BODY_TEXT_LIMIT = 1000;
 
+    /** @var list<string> */
+    private const array TRANSLATION_WITHOUT_TEXT = ['id', 'language_id', 'translatable_type', 'translatable_id', 'title', 'meta', 'created_at', 'updated_at', 'deleted_at'];
+
     /**
      * @param  array<int, int>|null  $pageIds
      * @param  SiteDomain|null  $publishingDomain  the domain the output is served from; every address is built, and judged for public readability, on it
+     * @param  bool  $withText  false for a list of addresses: the text of every page of a large site does not fit in the memory many servers give PHP
      * @return Collection<int, DiscoverablePageData>
      */
-    public function handle(Site $site, Language $language, ?array $pageIds = null, ?SiteDomain $publishingDomain = null): Collection
+    public function handle(Site $site, Language $language, ?array $pageIds = null, ?SiteDomain $publishingDomain = null, bool $withText = true): Collection
     {
         // Compared directly rather than via isEnabled(), which throws for an unsaved model whose status is unset.
         if ($site->getAttribute('status') === false || $language->getAttribute('status') === false || $pageIds === []) {
@@ -67,14 +71,15 @@ final class DiscoverPublicPagesAction
 
         $pages = $query->addSelect(TableName::resolve('pages') . '.*')
             ->with([
-                'translation' => fn (BuilderContract $query): BuilderContract => $query->where('language_id', $language->id),
                 // Every language's address travels with the page: the sitemap's hreflang cluster needs them.
                 'pageUrls' => fn (BuilderContract $query): BuilderContract => $query
                     ->where('status', true)
                     ->whereNull('type'),
                 'pageUrls.language',
                 'pageUrls.siteDomain',
-                'translations',
+                'translations' => fn (BuilderContract $query): BuilderContract => $withText
+                    ? $query
+                    : $query->select(self::TRANSLATION_WITHOUT_TEXT),
                 // Says whether the page's text is hidden from visitors.
                 'layout',
             ])
@@ -106,6 +111,8 @@ final class DiscoverPublicPagesAction
             ->publishedDate()
             ->ordered()
             ->get()
+            // The one in this language is among them, so its text is not read a second time.
+            ->each(fn (Page $page): Page => $page->setRelation('translation', $page->translations->firstWhere('language_id', $language->id)))
             ->filter(fn (Page $page): bool => ! $this->hasNoIndexDirective($page->meta ?? [])
                 && ! $this->hasNoIndexDirective($page->translation->meta ?? []));
 
@@ -143,14 +150,14 @@ final class DiscoverPublicPagesAction
             }
         }
 
-        $listed = array_values($pages->all());
+        $listed = $withText ? array_values($pages->all()) : [];
         $hidden = array_combine(
             array_map(spl_object_id(...), $listed),
             resolve(PublicPageTextRegistry::class)->areHidden($listed),
         );
 
         return $pages
-            ->map(function (Page $page) use ($site, $readable, $publishingDomain, $hidden): ?DiscoverablePageData {
+            ->map(function (Page $page) use ($site, $readable, $publishingDomain, $hidden, $withText): ?DiscoverablePageData {
                 $pageUrl = $page->pageUrls->first(
                     static fn (PageUrl $candidate): bool => isset($readable[spl_object_id($candidate)]),
                 );
@@ -176,13 +183,13 @@ final class DiscoverPublicPagesAction
 
                 return new DiscoverablePageData(
                     pageId: $pageId,
-                    title: trim(strip_tags($page->translation->title ?? $page->translation->label ?? $page->name ?? '')),
+                    title: trim(strip_tags($page->translation->title ?? $page->translation->label ?? '')),
                     url: $pageUrl->full_url,
                     lastModified: $updatedAt instanceof CarbonInterface ? $updatedAt : null,
                     priority: is_numeric($page->meta['priority'] ?? null) ? (float) $page->meta['priority'] : null,
                     changeFrequency: is_string($page->meta['changefreq'] ?? null) ? $page->meta['changefreq'] : null,
                     page: $page,
-                    bodyText: $this->bodyText($page, $hidden[spl_object_id($page)]),
+                    bodyText: $withText ? $this->bodyText($page, $hidden[spl_object_id($page)]) : null,
                 );
             })
             ->filter(fn (?DiscoverablePageData $page): bool => $page instanceof DiscoverablePageData)

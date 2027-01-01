@@ -9,6 +9,7 @@ use Capell\Core\Models\Site;
 use Capell\Core\Models\SiteDomain;
 use Capell\Core\Support\Publishing\PublishSentinel;
 use Capell\DiscoveryFoundation\Actions\DiscoverPublicPagesAction;
+use Capell\DiscoveryFoundation\Data\DiscoverablePageData;
 use Capell\DiscoveryFoundation\Support\PublicUrls\CmsPagePublicUrlContributor;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
@@ -29,14 +30,10 @@ beforeEach(function (): void {
         ->create(['meta' => ['hidden' => false], 'visible_from' => CarbonImmutable::now()->subDay()]);
 });
 
-it('keeps discovering every public page when the page ID filter is omitted or null', function (): void {
-    $expectedIds = [$this->firstPage->getKey(), $this->secondPage->getKey()];
-
-    expect(DiscoverPublicPagesAction::run($this->site, $this->language)->pluck('pageId')->all())
-        ->toEqualCanonicalizing($expectedIds)
-        ->and(DiscoverPublicPagesAction::run($this->site, $this->language, null)->pluck('pageId')->all())
-        ->toEqualCanonicalizing($expectedIds);
-});
+it('keeps discovering every public page when the page ID filter is omitted or null', function (array $filter): void {
+    expect(DiscoverPublicPagesAction::run($this->site, $this->language, ...$filter)->pluck('pageId')->all())
+        ->toEqualCanonicalizing([$this->firstPage->getKey(), $this->secondPage->getKey()]);
+})->with(['omitted' => [[]], 'null' => [['pageIds' => null]]]);
 
 it('loads only the requested public pages before hydrating discovery data', function (): void {
     $retrieved = new Collection;
@@ -50,6 +47,28 @@ it('loads only the requested public pages before hydrating discovery data', func
 
     expect($retrieved->all())->not->toBeEmpty()
         ->and($retrieved->all())->not->toContain($this->secondPage->getKey());
+});
+
+it('lists the same addresses when the text of the pages is left out', function (): void {
+    $this->firstPage->translation->update(['content' => '<p>Opening hours</p>']);
+    $withText = DiscoverPublicPagesAction::run($this->site, $this->language);
+    $addresses = DiscoverPublicPagesAction::run($this->site, $this->language, withText: false);
+    $listed = static fn (DiscoverablePageData $page): array => [
+        $page->pageId, $page->title, $page->url, $page->lastModified?->toIso8601String(), $page->priority, $page->changeFrequency,
+    ];
+
+    expect($addresses->map($listed)->all())->toBe($withText->map($listed)->all())
+        ->and($withText->firstWhere('pageId', $this->firstPage->getKey())?->bodyText)->toBe('Opening hours')
+        ->and($addresses->pluck('bodyText')->filter()->all())->toBe([]);
+});
+
+it('gives each page its translation in the language that was asked for', function (): void {
+    $dutch = Language::factory()->create(['status' => true]);
+    $page = Page::factory()->site($this->site)->type($this->blueprint)
+        ->withTranslations([$dutch, $this->language], [$dutch->id => ['title' => 'Over ons'], $this->language->id => ['title' => 'About us']], slug: '/about-us')
+        ->create(['meta' => ['hidden' => false], 'visible_from' => CarbonImmutable::now()->subDay()]);
+
+    expect(DiscoverPublicPagesAction::run($this->site, $this->language, [$page->getKey()])->pluck('title')->all())->toBe(['About us']);
 });
 
 it('discovers no pages for an empty page ID filter', function (): void {
